@@ -1,0 +1,15 @@
+(library
+ (name cloudflare_eio)
+ (public_name cloudflare-eio)
+ (libraries
+  cloudflare
+  eio
+  cohttp
+  cohttp-eio
+  http
+  tls
+  tls-eio
+  ca-certs
+  domain-name
+  mirage-crypto-rng.unix
+  uri))

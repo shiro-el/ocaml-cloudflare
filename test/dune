@@ -1,0 +1,19 @@
+(test
+ (name test_cloudflare)
+ (package cloudflare)
+ (modules test_cloudflare)
+ (libraries cloudflare jsont jsont.bytesrw uri alcotest))
+
+(test
+ (name test_cloudflare_eio)
+ (package cloudflare-eio)
+ (modules test_cloudflare_eio)
+ (libraries
+  cloudflare
+  cloudflare-eio
+  cohttp-eio
+  http
+  eio
+  eio_main
+  uri
+  alcotest))
