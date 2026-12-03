@@ -207,6 +207,118 @@ let test_retry_policy () =
     "400 never retried" false
     (Retry.should_retry_status policy ~attempt:0 ~status:400)
 
+let test_accounts_tokens_r2_workers () =
+  let tok_req = Tokens.verify () in
+  let tok_body =
+    {|{"success":true,"errors":[],"messages":[],"result":{"id":"tok_1","status":"active","expires_on":"2027-01-01T00:00:00Z"}}|}
+  in
+  (match tok_req.decode (raw tok_body) with
+  | Ok v ->
+      Alcotest.(check string) "token id" "tok_1" v.id;
+      Alcotest.(check string)
+        "token status" "active"
+        (Tokens.status_to_string v.status)
+  | Error err -> Alcotest.fail (Error.to_string err));
+  let acc_req = Accounts.get ~account_id:"acc_1" in
+  let acc_body =
+    {|{"success":true,"errors":[],"messages":[],"result":{"id":"acc_1","name":"Acme","type":"standard","settings":{"enforce_twofactor":true}}}|}
+  in
+  (match acc_req.decode (raw acc_body) with
+  | Ok a ->
+      Alcotest.(check string) "account name" "Acme" a.name;
+      let twofa =
+        Option.bind a.settings (fun s -> s.Accounts.enforce_twofactor)
+      in
+      Alcotest.(check (option bool)) "2fa" (Some true) twofa
+  | Error err -> Alcotest.fail (Error.to_string err));
+  let r2_req =
+    R2.create_bucket ~account_id:"acc_1" ~name:"assets" ~location_hint:"wnam"
+      ~storage_class:R2.Infrequent_access ()
+  in
+  (match r2_req.body with
+  | Request.Json s ->
+      Alcotest.(check bool)
+        "uses camelCase storageClass" true (String.contains s 'I')
+  | _ -> Alcotest.fail "expected JSON body for R2.create_bucket");
+  let r2_list_req = R2.list_buckets ~account_id:"acc_1" () in
+  let r2_body =
+    {|{"success":true,"errors":[],"messages":[],"result":{"buckets":[{"name":"assets","location":"WNAM","storage_class":"InfrequentAccess"}]}}|}
+  in
+  (match r2_list_req.decode (raw r2_body) with
+  | Ok { buckets = [ b ] } ->
+      Alcotest.(check string) "bucket name" "assets" b.name;
+      Alcotest.(check (option string))
+        "storage class" (Some "InfrequentAccess")
+        (Option.map R2.storage_class_to_string b.storage_class)
+  | _ -> Alcotest.fail "expected single R2 bucket");
+  let w_req = Workers.get_script ~account_id:"acc_1" ~script_name:"my-worker" in
+  match
+    w_req.decode
+      (raw "export default { fetch() { return new Response('ok'); } }")
+  with
+  | Ok src ->
+      Alcotest.(check bool) "worker source decoded" true (String.length src > 10)
+  | Error err -> Alcotest.fail (Error.to_string err)
+
+let test_generated_pages_nullable_deployments () =
+  let req =
+    Pages.pages_project_get_project ~project_name:"my site" ~account_id:"acc_1"
+      ()
+  in
+  let uri = Request.to_uri req in
+  Alcotest.(check string)
+    "encoded pages path" "/client/v4/accounts/acc_1/pages/projects/my%20site"
+    (Uri.path uri);
+  let body =
+    {|{
+      "success": true,
+      "errors": [],
+      "messages": [],
+      "result": {
+        "id": "p_1",
+        "name": "my-site",
+        "production_branch": "main",
+        "production_script_name": "pages-worker--1-production",
+        "preview_script_name": "pages-worker--1-preview",
+        "framework": "vite",
+        "framework_version": "5.0.0",
+        "created_on": "2026-01-01T00:00:00Z",
+        "latest_deployment": null,
+        "canonical_deployment": null,
+        "deployment_configs": {
+          "production": {
+            "always_use_latest_compatibility_date": false,
+            "build_image_major_version": 2,
+            "compatibility_date": "2026-01-01",
+            "compatibility_flags": [],
+            "env_vars": {},
+            "fail_open": true,
+            "usage_model": "standard"
+          },
+          "preview": {
+            "always_use_latest_compatibility_date": false,
+            "build_image_major_version": 2,
+            "compatibility_date": "2026-01-01",
+            "compatibility_flags": [],
+            "env_vars": {},
+            "fail_open": true,
+            "usage_model": "standard"
+          }
+        }
+      }
+    }|}
+  in
+  match req.decode (raw body) with
+  | Error err -> Alcotest.fail (Error.to_string err)
+  | Ok p ->
+      Alcotest.(check string) "project name" "my-site" p.name;
+      Alcotest.(check bool)
+        "latest_deployment is None" true
+        (Option.is_none p.latest_deployment);
+      Alcotest.(check bool)
+        "canonical_deployment is None" true
+        (Option.is_none p.canonical_deployment)
+
 let () =
   Alcotest.run "cloudflare"
     [
@@ -226,6 +338,10 @@ let () =
           Alcotest.test_case "kv percent encoding and raw decode" `Quick
             test_kv_key_percent_encoding_and_raw_decode;
           Alcotest.test_case "d1 query roundtrip" `Quick test_d1_query_roundtrip;
+          Alcotest.test_case "accounts, tokens, r2, workers" `Quick
+            test_accounts_tokens_r2_workers;
+          Alcotest.test_case "generated pages nullable deployments" `Quick
+            test_generated_pages_nullable_deployments;
         ] );
       ( "retry",
         [
